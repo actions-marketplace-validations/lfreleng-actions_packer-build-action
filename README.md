@@ -7,7 +7,7 @@ SPDX-FileCopyrightText: 2025 The Linux Foundation
 
 <!-- prettier-ignore-start -->
 <!-- markdownlint-disable-next-line MD013 -->
-[![Linux Foundation](https://img.shields.io/badge/Linux-Foundation-blue)](https://linuxfoundation.org/) [![Source Code](https://img.shields.io/badge/GitHub-100000?logo=github&logoColor=white&color=blue)](https://github.com/lfreleng-actions/packer-build-action) [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://opensource.org/licenses/Apache-2.0) [![pre-commit.ci status badge]][pre-commit.ci results page] [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/lfreleng-actions/packer-build-action/badge)](https://scorecard.dev/viewer/?uri=github.com/lfreleng-actions/packer-build-action)
+[![Linux Foundation](https://img.shields.io/badge/Linux-Foundation-blue)](https://linuxfoundation.org/) [![Source Code](https://img.shields.io/badge/GitHub-100000?logo=github&logoColor=white&color=blue)](https://github.com/lfreleng-actions/packer-build-action) [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://opensource.org/licenses/Apache-2.0) [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/lfreleng-actions/packer-build-action/badge)](https://scorecard.dev/viewer/?uri=github.com/lfreleng-actions/packer-build-action)
 <!-- prettier-ignore-end -->
 
 GitHub Action for validating and building OpenStack images using HashiCorp Packer through a Tailscale bastion host.
@@ -134,12 +134,28 @@ jobs:
 | `bastion_ssh_user`   | SSH user for bastion      | `ubuntu`              |
 | `github_token`       | Token for plugin fetches  | `${{ github.token }}` |
 
+On Linux, if `jq` is missing, the action switches the runner's apt sources
+to HTTPS for the rest of the caller's job before installing `jq`. If `jq` is
+already on `PATH`, the action leaves apt sources alone.
+
+The action passes the optional `apt_http_fallback_override` input to
+`apt-https-enforce-action`. It defaults to `''`. To allow emergency HTTP
+fallback if the HTTPS update fails, pass
+`apt_http_fallback_override: ${{ vars.APT_HTTP_FALLBACK }}` and set
+`APT_HTTP_FALLBACK` to `true`.
+
 `github_token` authenticates the GitHub API calls Packer makes when it
 resolves plugins during `packer init`. GitHub caps unauthenticated calls at
 60 an hour per runner egress IP, which makes plugin resolution fail
 intermittently with a `403`. Packer reads public repositories here, so the
 default workflow token suffices even when the caller grants it no
 permissions.
+
+A failed `packer init` fails the action at the plugin initialisation step,
+with Packer's own error. Every plugin in a template's `required_plugins`
+must resolve, even in build mode where the action selects a single source,
+because Packer refuses to build while any required plugin is missing.
+Remove plugins the template does not use from `required_plugins`.
 
 ## Outputs
 
@@ -272,14 +288,19 @@ The workflow file remains for reference but stays inactive (no auto-triggers) an
 **Bastion Configuration:**
 
 ```yaml
-tailscale_auth_key: ${{ secrets.TAILSCALE_AUTH_KEY }}
+tailscale_auth_key: ${{ steps.authkey.outputs.key }}
 ```
 
 **Required Secrets:**
 
-- `TAILSCALE_AUTH_KEY`
+- `TAILSCALE_OAUTH_CLIENT_ID`
+- `TAILSCALE_OAUTH_SECRET`
 
-**Note:** Prefer OAuth methods over legacy auth keys.
+**Note:** Tailscale auth keys expire after at most 90 days, so a stored
+key fails over time with `invalid key: API key does not exist`. The test
+mints a one-hour, reusable, ephemeral key tagged `tag:ci,tag:bastion`
+from the OAuth client on each run and passes it to the bastion as a
+plain auth key. Prefer OAuth methods over legacy auth keys.
 
 ---
 
@@ -380,6 +401,3 @@ For issues and questions:
 
 - GitHub Issues: [Report a bug](https://github.com/lfreleng-actions/packer-build-action/issues)
 - Documentation: [docs/](docs/)
-
-[pre-commit.ci results page]: https://results.pre-commit.ci/latest/github/lfreleng-actions/packer-build-action/main
-[pre-commit.ci status badge]: https://results.pre-commit.ci/badge/github/lfreleng-actions/packer-build-action/main.svg
